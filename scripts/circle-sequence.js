@@ -42,7 +42,8 @@
    *   path:  [x, y, w, h] of the circle's bounding box
    *   dots:  [centreX, centreY, diameter] per step
    *   text:  [x, y, width] per step
-   *   media: [x, y] per step (video slot); none in the whole view, so they fade out
+   *   media: [x, y] per step (video slot), in step order 01→05; none in the whole view, so they fade
+   *          out. (Figma names step 04's video Rectangle 273 and step 05's Rectangle 272.)
    *   mask:  the "Mask group" disc that reveals the dark line: [centreX, centreY, w, h, rotation°]
    *          (on mobile it covers the whole line in every frame)
    */
@@ -77,23 +78,23 @@
     { path: [161, -259, 2525, 2525], mask: [646.5, 8.5, 27, 27, 0],
       dots: [[645.5, 8.5, 65], [1903.5, -163.5, 65], [2683.5, 921.5, 65], [2241.5, 1964.5, 65], [378.5, 1710.5, 65]],
       text: [[752, -8, 443], [1587, -127, 408], [2170, 783, 417], [1722, 1770, 417], [566, 1676, 417]],
-      media: [[128, 192], [1519, 73], [1931, 995], [37, 1081], [1162, 1976]] },
+      media: [[128, 192], [1519, 73], [1931, 995], [1162, 1976], [37, 1081]] },
     { path: [-1134, -42, 2525, 2525], mask: [-28, 98, 1276, 1276, 0],
       dots: [[-649.5, 225.5, 65], [608.5, 53.5, 65], [1388.5, 1138.5, 65], [946.5, 2181.5, 65], [-916.5, 1927.5, 65]],
       text: [[-543, 209, 443], [292, 90, 408], [875, 1000, 417], [427, 1987, 417], [-729, 1893, 417]],
-      media: [[-1167, 409], [227, 290], [636, 1212], [-1258, 1298], [-133, 2193]] },
+      media: [[-1167, 409], [227, 290], [636, 1212], [-133, 2193], [-1258, 1298]] },
     { path: [-1572, -1061, 2525, 2525], mask: [130.5, -799.5, 2469, 2469, 0],
       dots: [[-1087.5, -793.5, 65], [170.5, -965.5, 65], [950.5, 119.5, 65], [508.5, 1162.5, 65], [-1354.5, 908.5, 65]],
       text: [[-981, -810, 443], [-146, -929, 408], [437, -19, 417], [-11, 968, 417], [-1167, 874, 417]],
-      media: [[-1605, -610], [-211, -729], [198, 193], [-1696, 279], [-571, 1174]] },
+      media: [[-1605, -610], [-211, -729], [198, 193], [-571, 1174], [-1696, 279]] },
     { path: [-870, -1997, 2525, 2525], mask: [1291.5, -1001.5, 2469, 2469, 0],
       dots: [[-385.5, -1729.5, 65], [872.5, -1901.5, 65], [1652.5, -816.5, 65], [1210.5, 226.5, 65], [-652.5, -27.5, 65]],
       text: [[-279, -1746, 443], [556, -1865, 408], [1139, -955, 417], [691, 32, 417], [-465, -62, 417]],
-      media: [[-903, -1546], [491, -1665], [900, -743], [-994, -657], [131, 238]] },
+      media: [[-903, -1546], [491, -1665], [900, -743], [131, 238], [-994, -657]] },
     { path: [350, -1327, 2525, 2525], mask: [1303, 797, 1492, 1492, 0],
       dots: [[834.5, -1059.5, 65], [2092.5, -1231.5, 65], [2872.5, -146.5, 65], [2430.5, 896.5, 65], [567.5, 642.5, 65]],
       text: [[941, -1076, 443], [1776, -1195, 408], [2359, -285, 417], [1911, 702, 417], [755, 608, 417]],
-      media: [[317, -876], [1711, -995], [2120, -73], [226, 13], [1351, 908]] },
+      media: [[317, -876], [1711, -995], [2120, -73], [1351, 908], [226, 13]] },
     { path: [429.73, 106.35, 504.4, 504.4], mask: [691.62, 367.44, 567.72, 567.72, 0],
       dots: [[471.5, 219.5, 35], [763.5, 120.5, 35], [932.5, 331.5, 35], [787.5, 587.5, 35], [484.5, 514.5, 35]],
       text: [[123, 62, 307], [907, 0, 401], [1000, 294, 329], [866, 587, 417], [161, 438, 324]],
@@ -502,9 +503,40 @@
     // Pin so the stage sits where Figma puts it, with the Figma frame centred on the screen's real
     // height (as the prototype viewer does); never so low that the whole circle doesn't fit.
     var stageInSection = c.stage.getBoundingClientRect().top - section.getBoundingClientRect().top;
+
+    // Desktop on a window shorter than the Figma frame (e.g. a laptop at 1470×800): the stage used
+    // to pin at the very top, so step 01's text sat under the header and the video ran off the
+    // bottom. Like the prototype viewer, which scales a frame down to fit, the stage is scaled just
+    // enough that every frame's own content — its step text and video, or the whole circle — fits
+    // between the header (Figma: bottom at 89) and the bottom of the window. At 1024 high it is 1.
+    var band = [0, c.stage.offsetHeight];
+    if (!mode.stepped) {
+      K.forEach(function (k, i) {
+        if (i === last || !k.media) return;
+        var th = c.steps[i].offsetHeight || 162;
+        band[0] = Math.min(band[0], k.text[i][1], k.media[i][1]);
+        band[1] = Math.max(band[1], k.text[i][1] + th, k.media[i][1] + mode.media.h);
+      });
+    }
+    var FIT = { header: 89, above: 24, below: 16 };
+    function fitScale() {
+      if (mode.stepped) return 1;
+      var room = window.innerHeight - FIT.header - FIT.above - FIT.below;
+      var s = Math.max(0.5, Math.min(1, room / (band[1] - band[0])));
+      gsap.set(c.stage, { scale: s, transformOrigin: '50% 0%' });
+      return s;
+    }
     function pinTop() {
       var vh = window.innerHeight;
-      var top = Math.max(0, Math.min(mode.stageTop + (vh - mode.frameHeight) / 2, vh - c.stage.offsetHeight - 10));
+      var top;
+      if (mode.stepped) {
+        top = Math.max(0, Math.min(mode.stageTop + (vh - mode.frameHeight) / 2, vh - c.stage.offsetHeight - 10));
+      } else {
+        var s = fitScale();
+        var lo = FIT.header + FIT.above - band[0] * s;          // highest content clears the header
+        var hi = vh - FIT.below - band[1] * s;                   // lowest content stays on screen
+        top = Math.min(Math.max(mode.stageTop + (vh - mode.frameHeight) / 2, lo), Math.max(lo, hi));
+      }
       return Math.round(top - stageInSection);
     }
 
