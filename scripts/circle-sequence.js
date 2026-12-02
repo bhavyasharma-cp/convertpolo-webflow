@@ -28,7 +28,8 @@
  *         holding video[data-cp="circle-video"][data-media="desktop"|"mobile"] — the one for the
  *         current breakpoint is shown; only the current step's video plays
  *
- * Desktop follows the scroll; mobile steps one frame per slice of scroll, like the prototype's taps.
+ * Both step one frame at a time, like the prototype's clicks/taps: scrolling on from a frame plays
+ * the move to the next on its own clock (desktop 1.2s, mobile 0.6s, ease-out).
  * Reduced motion: the whole circle, still. Needs GSAP + ScrollTrigger.
  */
 (function () {
@@ -459,7 +460,12 @@
 
     var state = { p: 0 };
     function render() {
-      playStep(engaged && state.p < last - 0.5 ? Math.round(state.p) : -1);
+      // A step's video starts once its frame has arrived, never part-way through the move: starting
+      // a video (seek + first decode) while the whole stage is moving made the move stutter, worst
+      // at point 2 where it first happened. The previous video plays on until then.
+      var near = Math.round(state.p);
+      if (!engaged) playStep(-1);
+      else if (Math.abs(state.p - near) < 0.02) playStep(near < last ? near : -1);
       var i = Math.min(Math.floor(state.p), last - 1), f = state.p - i, a = K[i], b = K[i + 1];
       var ca = camera(a), cb = camera(b);
       var s = lerp(ca.s, cb.s, f), tx = lerp(ca.tx, cb.tx, f), ty = lerp(ca.ty, cb.ty, f);
@@ -575,14 +581,23 @@
       }
     }
 
-    // The circle part (01 → 05 → whole) follows the scroll, smoothed like a 0.6s scrub; each step's
-    // travel uses the prototype's ease-out.
+    // The circle part (01 → 05 → whole), as in the prototype: each move between frames plays on its
+    // own clock, Smart Animate 1.2s ease-out, instead of being dragged along by the scroll (which,
+    // on top of the smooth scrolling, made the moves lag behind the wheel and then crawl in).
+    // The scroll is laid out as a hold per frame with a travel between holds; scrolling NUDGE past a
+    // frame's hold plays the move to the next frame, and scrolling back before a frame's hold plays
+    // the move back. The wide gap between the two keeps a visitor resting near a border from
+    // bouncing between frames.
     var units = HOLD * 6 + mode.travel * 4 + mode.zoomOut;
-    var tl = gsap.timeline({ paused: true, onUpdate: render });
-    tl.to({}, { duration: HOLD });
-    for (var n = 1; n <= last; n++) {
-      tl.to(state, { p: n, duration: n === last ? mode.zoomOut : mode.travel, ease: figmaEaseOut });
-      tl.to({}, { duration: HOLD });
+    var NUDGE = 0.15;              // ~70px at 1024 high
+    var holdAt = [0];              // where each frame's hold starts, in timeline units
+    for (var n = 1; n <= last; n++) holdAt.push(holdAt[n - 1] + HOLD + (n === last ? mode.zoomOut : mode.travel));
+    var shownStep = 0;
+    function stepFor(t) {
+      var k = shownStep;
+      while (k < last && t > holdAt[k] + HOLD + NUDGE) k++;
+      while (k > 0 && t < holdAt[k] - NUDGE) k--;
+      return k;
     }
 
     // Then, like the prototype's clicks, one scroll step each: testimonials in (0.6s), form (0.6s).
@@ -711,8 +726,15 @@
     function update(self, instant) {
       var into = self.scroll() - self.start, span = circlePx();
       var prog = Math.max(0, Math.min(1, into / span));
-      if (instant) tl.progress(prog);
-      else gsap.to(tl, { progress: prog, duration: 0.6, ease: 'power3.out', overwrite: true });
+      var target = stepFor(prog * units);
+      if (instant) {
+        gsap.killTweensOf(state);
+        shownStep = target; state.p = target; render();
+      } else if (target !== shownStep) {
+        var zoom = Math.max(target, shownStep) === last;
+        shownStep = target;
+        gsap.to(state, { p: target, duration: zoom ? mode.zoomOut : mode.travel, ease: figmaEaseOut, overwrite: true, onUpdate: render });
+      }
       if (steps) {
         // Content after the section stays exactly where it will be when the pin ends.
         gsap.set(level, { y: Math.min(0, Math.max(self.start - self.end, self.scroll() - self.end)) });
@@ -733,8 +755,7 @@
       try {
         if (section._cpTailOff) { section._cpTailOff(); section._cpTailOff = null; }
         if (fitAfter) window.ScrollTrigger.removeEventListener('refreshInit', fitAfter);
-        gsap.killTweensOf([stage].concat(level));
-        tl.kill();
+        gsap.killTweensOf([stage, state].concat(level));
         gsap.set(stage, { clearProps: 'transform,opacity,visibility' });
         if (level.length) gsap.set(level, { clearProps: 'transform,opacity,visibility,marginTop,position,zIndex,paddingBottom' });
       } catch (e) { log('teardown failed', e); }
