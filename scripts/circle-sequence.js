@@ -504,39 +504,40 @@
     // height (as the prototype viewer does); never so low that the whole circle doesn't fit.
     var stageInSection = c.stage.getBoundingClientRect().top - section.getBoundingClientRect().top;
 
-    // Desktop on a window shorter than the Figma frame (e.g. a laptop at 1470×800): the stage used
-    // to pin at the very top, so step 01's text sat under the header and the video ran off the
-    // bottom. Like the prototype viewer, which scales a frame down to fit, the stage is scaled just
-    // enough that every frame's own content — its step text and video, or the whole circle — fits
-    // between the header (Figma: bottom at 89) and the bottom of the window. At 1024 high it is 1.
+    // A window shorter than the Figma frame (a laptop at 1470×800, a phone shorter than 844): the
+    // stage used to pin at the very top, so step text and the whole circle's top labels sat under
+    // the header and videos ran off the bottom. Like the prototype viewer, which scales a frame
+    // down to fit, the stage is scaled just enough that every frame's own content — its step text
+    // and video, or the whole circle — fits between the header and the bottom of the window. At
+    // the Figma frame's height (1024 desktop, 844 phone) it is 1 and the stage sits where Figma has it.
     var band = [0, c.stage.offsetHeight];
-    if (!mode.stepped) {
-      K.forEach(function (k, i) {
-        if (i === last || !k.media) return;
-        var th = c.steps[i].offsetHeight || 162;
-        band[0] = Math.min(band[0], k.text[i][1], k.media[i][1]);
-        band[1] = Math.max(band[1], k.text[i][1] + th, k.media[i][1] + mode.media.h);
-      });
+    K.forEach(function (k, i) {
+      if (i === last || !k.media) return;
+      var th = c.steps[i].offsetHeight || 120;
+      band[0] = Math.min(band[0], k.text[i][1], k.media[i][1]);
+      band[1] = Math.max(band[1], k.text[i][1] + th, k.media[i][1] + mode.media.h);
+    });
+    var FIT = mode.stepped ? { header: 50, above: 12, below: 12 } : { header: 89, above: 24, below: 16 };
+    function headerBottom() {
+      try {
+        var h = document.querySelector('[data-cp="header"], .header_component');
+        // The header may be slid away at this moment; its resting bottom is what matters.
+        if (h) return Math.max(FIT.header, h.offsetTop + h.offsetHeight);
+      } catch (e) { log('header', e); }
+      return FIT.header;
     }
-    var FIT = { header: 89, above: 24, below: 16 };
     function fitScale() {
-      if (mode.stepped) return 1;
-      var room = window.innerHeight - FIT.header - FIT.above - FIT.below;
+      var room = window.innerHeight - headerBottom() - FIT.above - FIT.below;
       var s = Math.max(0.5, Math.min(1, room / (band[1] - band[0])));
       gsap.set(c.stage, { scale: s, transformOrigin: '50% 0%' });
       return s;
     }
     function pinTop() {
       var vh = window.innerHeight;
-      var top;
-      if (mode.stepped) {
-        top = Math.max(0, Math.min(mode.stageTop + (vh - mode.frameHeight) / 2, vh - c.stage.offsetHeight - 10));
-      } else {
-        var s = fitScale();
-        var lo = FIT.header + FIT.above - band[0] * s;          // highest content clears the header
-        var hi = vh - FIT.below - band[1] * s;                   // lowest content stays on screen
-        top = Math.min(Math.max(mode.stageTop + (vh - mode.frameHeight) / 2, lo), Math.max(lo, hi));
-      }
+      var s = fitScale();
+      var lo = headerBottom() + FIT.above - band[0] * s;        // highest content clears the header
+      var hi = vh - FIT.below - band[1] * s;                     // lowest content stays on screen
+      var top = Math.min(Math.max(mode.stageTop + (vh - mode.frameHeight) / 2, lo), Math.max(lo, hi));
       return Math.round(top - stageInSection);
     }
 
@@ -556,11 +557,14 @@
     }
 
     if (mode.stepped) {
-      // One slice of scroll per step (01…05). Crossing into a slice plays the prototype's transition
-      // to that frame, one step per gesture however hard the flick — see stepper(). Leaving the last slice
-      // ends the pin and plays the zoom out to the whole circle, so the page carries on below it as
-      // in 1:4547 → 1:4727 (testimonials right under the circle).
-      var zones = last, current = 0, st = mode.stepped;
+      // One slice of scroll per frame: 01…05 and then the whole circle (1:4547). Crossing into a slice
+      // plays the prototype's transition to that frame, one step per gesture however hard the flick —
+      // see stepper(). The whole circle used to have no slice of its own: leaving step 05 ended the
+      // pin and the zoom-out played while the section was already scrolling away, so the circle
+      // never rested in place and the top labels (05, 01, 02) slid under the header — worse the
+      // shorter the screen. Now it rests pinned like the other frames, then the page carries on
+      // (1:4547 → 1:4727, testimonials right under the circle).
+      var zones = last + 1, current = 0, st = mode.stepped;
       var step = stepper(zones, last, function () { return !!auto; });
       var zonePx = function () { return Math.round(window.innerHeight * st.scrollPerStep); };
       var stepPin = window.ScrollTrigger.create({
@@ -579,10 +583,13 @@
         }
       });
       advanceWhenVideoEnds(stepPin,
-        function (k) { return k < last ? stepPin.start + (k + 0.5) * zonePx() : stepPin.end + 1; },
+        function (k) { return stepPin.start + (Math.min(k, last) + 0.5) * zonePx(); },
         function () { return st.duration; });
       render();
-      return function teardown() { gsap.killTweensOf(state); };
+      return function teardown() {
+        gsap.killTweensOf(state);
+        try { gsap.set(c.stage, { clearProps: 'transform' }); } catch (e) { log('teardown failed', e); }
+      };
     }
 
     // After the whole circle (prototype 1:9955 → 1:10538 → 1:10871): the circle fades out as the next
